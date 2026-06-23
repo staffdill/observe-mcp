@@ -42,18 +42,27 @@ async function fetchAllPages(firstPageUrl) {
     let totalRows = null;
     while (nextUrl) {
         let res;
+        let retries = 0;
+        const MAX_RETRIES = 30;
         do {
+            if (retries > 0)
+                await new Promise(resolve => setTimeout(resolve, 200));
             res = await fetch(nextUrl, {
                 headers: {
                     Accept: "application/x-ndjson",
                     Authorization: `Bearer ${CUSTOMER_ID} ${TOKEN}`,
                 },
+                signal: AbortSignal.timeout(30000),
             });
             if (!res.ok && res.status !== 202) {
                 const text = await res.text();
                 throw new Error(`Observe pagination error ${res.status}: ${text}`);
             }
-        } while (res.status === 202);
+            retries++;
+        } while (res.status === 202 && retries < MAX_RETRIES);
+        if (res.status === 202) {
+            throw new Error("Observe query timed out after 30 retries");
+        }
         if (totalRows === null) {
             const h = res.headers.get("X-Observe-Total-Rows");
             if (h)
@@ -93,6 +102,7 @@ async function observeQuery(pipeline, startTime, endTime, rowCount = 200, datase
             Authorization: `Bearer ${CUSTOMER_ID} ${TOKEN}`,
         },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30000),
     });
     if (res.status !== 200 && res.status !== 202) {
         const text = await res.text();
@@ -278,11 +288,11 @@ server.tool("search_service_logs", "Search Observe logs for a specific service. 
         .optional()
         .describe("Observe dataset path. Falls back to OBSERVE_DEFAULT_DATASET env var."),
 }, async ({ service, level, keyword, hours_ago, limit, dataset_path }) => {
-    const parts = [`filter service = "${service}"`];
+    const parts = [`filter service = "${service.replace(/"/g, '\\"')}"`];
     if (level)
         parts.push(`filter level = "${level}"`);
     if (keyword)
-        parts.push(`filter message ~ "${keyword}"`);
+        parts.push(`filter message ~ "${keyword.replace(/"/g, '\\"')}"`);
     parts.push(`limit ${limit ?? 100}`);
     const pipeline = parts.join("\n| ");
     const startTime = hoursAgo(hours_ago ?? 1);
@@ -323,8 +333,8 @@ server.tool("search_entity_logs", "Search Observe logs filtered by a specific fi
     }
     const parts = [];
     if (service)
-        parts.push(`filter service = "${service}"`);
-    parts.push(`filter string(${field_name}) = "${field_value}" or message ~ "${field_value}"`);
+        parts.push(`filter service = "${service.replace(/"/g, '\\"')}"`);
+    parts.push(`filter string(${field_name}) = "${field_value.replace(/"/g, '\\"')}" or message ~ "${field_value.replace(/"/g, '\\"')}"`);
     parts.push(`limit ${limit ?? 100}`);
     const pipeline = parts.join("\n| ");
     const startTime = hoursAgo(hours_ago ?? 2);
@@ -387,7 +397,7 @@ server.tool("get_dataset_schema", "Return cached field names, example values, an
     lines.push("## Tip");
     lines.push("EXTRA.* and FIELDS.* are nested — use make_col to promote before filtering:");
     lines.push("  make_col action:string(EXTRA.action)");
-    lines.push("  filter action = \"create_work_order\"");
+    lines.push("  filter action = \"create_order\"");
     return { content: [{ type: "text", text: lines.join("\n") }] };
 });
 server.tool("inspect_dataset", "Sample a dataset to discover available field names and example values. Call this before writing OPAL queries so you know exactly which fields to filter on.", {
@@ -443,6 +453,7 @@ server.tool("list_datasets", "List all datasets in Observe, optionally filtered 
         body: JSON.stringify({
             query: "{ datasetSearch { dataset { id name path } } }",
         }),
+        signal: AbortSignal.timeout(30000),
     });
     if (!res.ok) {
         const text = await res.text();

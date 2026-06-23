@@ -77,18 +77,27 @@ async function fetchAllPages(
 
   while (nextUrl) {
     let res: Response;
+    let retries = 0;
+    const MAX_RETRIES = 30;
     do {
+      if (retries > 0) await new Promise(resolve => setTimeout(resolve, 200));
       res = await fetch(nextUrl, {
         headers: {
           Accept: "application/x-ndjson",
           Authorization: `Bearer ${CUSTOMER_ID} ${TOKEN}`,
         },
+        signal: AbortSignal.timeout(30000),
       });
       if (!res.ok && res.status !== 202) {
         const text = await res.text();
         throw new Error(`Observe pagination error ${res.status}: ${text}`);
       }
-    } while (res.status === 202);
+      retries++;
+    } while (res.status === 202 && retries < MAX_RETRIES);
+
+    if (res.status === 202) {
+      throw new Error("Observe query timed out after 30 retries");
+    }
 
     if (totalRows === null) {
       const h = res.headers.get("X-Observe-Total-Rows");
@@ -142,6 +151,7 @@ async function observeQuery(
       Authorization: `Bearer ${CUSTOMER_ID} ${TOKEN}`,
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30000),
   });
 
   if (res.status !== 200 && res.status !== 202) {
@@ -379,9 +389,9 @@ server.tool(
       ),
   },
   async ({ service, level, keyword, hours_ago, limit, dataset_path }) => {
-    const parts = [`filter service = "${service}"`];
+    const parts = [`filter service = "${service.replace(/"/g, '\\"')}"`];
     if (level) parts.push(`filter level = "${level}"`);
-    if (keyword) parts.push(`filter message ~ "${keyword}"`);
+    if (keyword) parts.push(`filter message ~ "${keyword.replace(/"/g, '\\"')}"`);
     parts.push(`limit ${limit ?? 100}`);
 
     const pipeline = parts.join("\n| ");
@@ -440,8 +450,8 @@ server.tool(
     }
 
     const parts: string[] = [];
-    if (service) parts.push(`filter service = "${service}"`);
-    parts.push(`filter string(${field_name}) = "${field_value}" or message ~ "${field_value}"`);
+    if (service) parts.push(`filter service = "${service.replace(/"/g, '\\"')}"`);
+    parts.push(`filter string(${field_name}) = "${field_value.replace(/"/g, '\\"')}" or message ~ "${field_value.replace(/"/g, '\\"')}"`);
     parts.push(`limit ${limit ?? 100}`);
 
     const pipeline = parts.join("\n| ");
@@ -526,7 +536,7 @@ server.tool(
     lines.push("## Tip");
     lines.push("EXTRA.* and FIELDS.* are nested — use make_col to promote before filtering:");
     lines.push("  make_col action:string(EXTRA.action)");
-    lines.push("  filter action = \"create_work_order\"");
+    lines.push("  filter action = \"create_order\"");
 
     return { content: [{ type: "text", text: lines.join("\n") }] };
   }
@@ -599,6 +609,7 @@ server.tool(
       body: JSON.stringify({
         query: "{ datasetSearch { dataset { id name path } } }",
       }),
+      signal: AbortSignal.timeout(30000),
     });
 
     if (!res.ok) {
