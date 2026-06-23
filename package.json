@@ -1,0 +1,21 @@
+{
+  "name": "observe-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for querying Observe.com logs with OPAL",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "npx --no-install tsc && chmod +x dist/index.js",
+    "dev": "npx --no-install tsc --watch",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.10.2",
+    "dotenv": "^17.4.2",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "typescript": "^5.8.3"
+  }
+}
